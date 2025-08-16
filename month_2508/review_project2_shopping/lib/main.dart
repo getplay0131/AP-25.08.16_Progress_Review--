@@ -1,59 +1,61 @@
-// 25-08-15
-// TODO : 주석으로 기능과 로직 정리 후 그날 투두 진행하기.
-// ## 🎯 Day X 개념 정리
-//
-// ### 📚 핵심 개념 3가지
-// 1. [개념1]: 정의 + 활용법 + 주의점
-// 2. [개념2]: 다른 개념과의 차이점 + 선택 기준
-// 3. [개념3]: 실무 적용 시나리오
-//
-// ### 🔍 코드 패턴 분석
-// - 반복되는 패턴들 추출
-// - 개선 가능한 부분 식별
-//
-// ### 💭 연결성 사고
-// - 이전 개념들과의 관계
-// - 다음 단계 예상 연결점
-//
-// ### 🎯 실전 응용 시나리오
-// - 이 개념들을 다른 프로젝트에서 어떻게 쓸까?
+// ============================================================================
+// File: main.dart
+// 역할(Role): 애플리케이션 진입점 / 전역 상태(Provider) 주입 / 라우트 구성
+// 중요도(Importance): ★★★★★ (앱 전반 구조와 모든 화면 진입의 루트)
+// 흐름(Flow):
+//   1) MultiProvider로 전역 상태 객체들을 생성/주입 (장바구니, 좋아요, 주문, 사용자)
+//   2) MaterialApp 초기화 및 routes 맵 설정
+//   3) initialRoute '/' 로 상품 목록(ProductListScreen) 표시
+// 설계 포인트(Design Notes):
+//   - 전역 상태는 ChangeNotifier 기반이므로 listen:false 접근 최적화 가능
+//   - 추후 라우트가 많아지면 onGenerateRoute로 전환 고려
+// ============================================================================
 import 'package:flutter/material.dart';
 import 'package:review_project2_shopping/screens/product_content_screen.dart';
 import 'package:review_project2_shopping/screens/product_list_screen.dart';
 import 'package:provider/provider.dart';
-import 'package:review_project2_shopping/models/product.dart';
-import 'package:review_project2_shopping/models/cartItem.dart';
 import 'package:review_project2_shopping/models/cart_provider.dart';
 import 'package:review_project2_shopping/screens/cart_screen.dart';
 import 'package:review_project2_shopping/models/favorite_provider.dart';
+import 'package:review_project2_shopping/screens/order_screen.dart';
+import 'package:review_project2_shopping/models/order_provider.dart';
+import 'package:review_project2_shopping/models/user_provider.dart';
+import 'package:review_project2_shopping/screens/order_history_screen.dart';
 
 void main() {
-  // 프로바이더 패키지를 사용해 상태 관라 객체를 앱에 주입하기 위한 코드
-  // 앱 내 여러 위젯에서 CartProvider의 상태를 쉽게 접근하고 변경할 수 있도록 하기 위함
-  // 프로바이더를 통해 상태 변경기 관련된 위젯들이 자동으로 변경(listen : true)일때만..
-  // 전역적인 상태 관리 및 유아이와 데이터의 일관성 유지를 위한 구현
-
-  // 프로바이더로 위젯 트리 상단에 감싸져야 한다. 즉 main() 함수에서 runApp() 호출 전에 프로바이더를 설정해야 한다.
-  // ChangeNotifierProvider는 ChangeNotifier를 상속받은 CartProvider를 생성하고,
-  // 이를 앱 전체에서 사용할 수 있도록 위젯 트리에 주입한다.
-  // create: (context) => CartProvider(object: null) : CartProvider의 생성
+  // ========================================================================
+  // 앱 시작 시점: runApp -> MultiProvider 구성
+  //   * 각 Provider 는 lazy 생성 (기본) 후 SharedPreferences 로드 작업 수행
+  //   * OrderProvider / UserProvider 는 내부에서 load() 호출로 영속 데이터 복구
+  // ========================================================================
   runApp(
     MultiProvider(
       providers: [
         ChangeNotifierProvider<CartProvider>(
-          create: (context) => CartProvider(object: null),
+          create: (context) => CartProvider(object: null), // 장바구니 상태
         ),
         ChangeNotifierProvider<FavoriteProvider>(
-          create: (context) => FavoriteProvider(),
+          create: (context) => FavoriteProvider(), // 좋아요 상태
+        ),
+        ChangeNotifierProvider<OrderProvider>(
+          create: (context) => OrderProvider()..load(), // 주문 목록 로딩
+        ),
+        ChangeNotifierProvider<UserProvider>(
+          create: (context) => UserProvider()..load(), // 사용자 프로필 로딩
         ),
       ],
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
         initialRoute: "/",
+        // ------------------------------------------------------------------
+        // routes: 단순한 정적 라우트 매핑 (필요 시 onGenerateRoute 확장 가능)
+        // ------------------------------------------------------------------
         routes: {
           "/": (context) => ProductListScreen(),
           "/productContent": (context) => ProductContentScreen(),
           "/cart": (context) => const CartScreen(),
+          "/order": (context) => const OrderScreen(),
+          "/orders": (context) => const OrderHistoryScreen(),
         },
       ),
     ),

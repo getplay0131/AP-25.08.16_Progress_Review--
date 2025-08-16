@@ -1,20 +1,31 @@
+// ============================================================================
+// File: models/cart_provider.dart
+// 역할(Role): 장바구니 상태 전역 관리 (아이템 CRUD, 수량 조정, 총액 계산, 영속화)
+// 중요도(Importance): ★★★★☆ (주문 생성의 입력 원천 / 다수 화면 공유 상태)
+// 흐름(Flow): 생성자 -> 로컬로드(reloadCart) -> find/add/update/remove -> save+notify
+// 설계 메모:
+//   - 내부 리스트 _cartItems 직접 노출 방지 (불변 List 반환)
+//   - _saveAndNotify 로 저장 + 알림 결합하여 중복 최소화
+//   - SharedPreferences 직렬화 단순 JSON (성능/충돌 단순 요구)
+// ============================================================================
 import 'package:flutter/material.dart';
 import 'package:review_project2_shopping/models/cartItem.dart';
 import 'dart:convert';
 import 'package:review_project2_shopping/utils/shared_prefs_util.dart';
 
-// 상태 객체 : ChangeNotifier를 상속 >> 상태를 공유하는 전역 상태 객체로 만들어짐
 class CartProvider extends ChangeNotifier {
   CartProvider({required this.object}) {
-    reloadCart(); // 생성자에서 SharedPreferences 로딩
+    reloadCart(); // 최초 구동 시 저장된 장바구니 로드
   }
 
-  final dynamic object;
+  final dynamic object; // (예약 필드) 확장/DI 목적 - 현재 비즈니스 로직 비의존
 
-  List<CartItem> _cartItems = []; // 장바구니 아이템 목록
-  bool _isLoading = true; // SharedPreferences 로딩 상태
+  List<CartItem> _cartItems = []; // 내부 보관 리스트 (직접 수정 차단)
+  bool _isLoading = true; // 비동기 로드 상태 표시 (스켈레톤/UI 구분용)
 
-  // REFACTOR: 특정 상품을 찾는 공용 메서드 추가 (UI/다른 메서드 중복 제거)
+  // ------------------------------------------------------------------------
+  // 조회 유틸: 상품 ID로 CartItem 탐색 (없으면 null)
+  // ------------------------------------------------------------------------
   CartItem? findItem(String productId) {
     try {
       return _cartItems.firstWhere((e) => e.productId == productId);
@@ -23,103 +34,97 @@ class CartProvider extends ChangeNotifier {
     }
   }
 
-  // 장바구니의 상품 추가 (이미 존재하면 증가)
+  // ------------------------------------------------------------------------
+  // 추가: 존재 시 수량 증가 / 미존재 시 신규 삽입
+  // ------------------------------------------------------------------------
   void addItem(CartItem item) {
     final existing = findItem(item.productId);
     if (existing != null) {
-      // 있다면 수량 증가
-      existing.increment(); // REUSE: CartItem.increment 활용
+      existing.increment(); // 수량만 증가
     } else {
-      _cartItems.add(item); // 없다면 새로 추가
+      _cartItems.add(item);
     }
     _saveAndNotify();
   }
 
-  // REFACTOR: 장바구니 수량 +1 편의 메서드 (UI에서 수량 계산 로직 제거)
+  // 증감 편의 메서드 (UI에서 수량 연산 로직 제거 -> 단순 호출)
   void incrementQuantity(String productId) {
     final item = findItem(productId);
     if (item == null) return;
-    item.increment(); // REUSE
+    item.increment();
     _saveAndNotify();
   }
 
-  // REFACTOR: 장바구니 수량 -1 편의 메서드 (0이 되면 제거)
   void decrementQuantity(String productId) {
     final item = findItem(productId);
     if (item == null) return;
     if (item.quantity > 1) {
-      item.decrement(); // REUSE
+      item.decrement();
       _saveAndNotify();
     } else {
-      // 수량 1에서 감소 시 제거
-      removeItem(productId);
+      removeItem(productId); // 1 -> 0 은 제거로 해석
     }
   }
 
-  // 장바구니 상품 제거
+  // 제거: ID 매칭 아이템 삭제
   void removeItem(String productId) {
     _cartItems.removeWhere((cartItem) => cartItem.productId == productId);
     _saveAndNotify();
   }
 
-  // 장바구니 수량 변경 (직접 설정) - 내부적으로 findItem 재사용
+  // 직접 수량 설정 (0 이하 -> 제거)
   void updateItemQuantity(String productId, int quantity) {
     final item = findItem(productId);
     if (item == null) return;
     if (quantity > 0) {
-      item.quantity = quantity; // 직접 설정이 필요한 경우
+      item.quantity = quantity;
       _saveAndNotify();
     } else {
       removeItem(productId);
     }
   }
 
-  // 장바구니 아이템 목록 반환
-  List<CartItem> get cartItems => List.unmodifiable(_cartItems);
+  // 주문 완료 등 전체 초기화
+  void clearCart() {
+    _cartItems.clear();
+    _saveAndNotify();
+  }
 
-  // 장바구니 총 금액 계산
-  int get totalAmount =>
-      _cartItems.fold(0, (total, item) => total + item.totalPrice);
-
-  // 장바구니 총 아이템 개수 반환
-  int get itemCount => _cartItems.length;
-
-  // 상품 아이디 통한 장바구니 내에 아이템 조회
+  // ------------------------------------------------------------------------
+  // 파생 상태 (외부 제공용 Getter)
+  // ------------------------------------------------------------------------
+  List<CartItem> get cartItems => List.unmodifiable(_cartItems); // 불변 뷰
+  int get totalAmount => _cartItems.fold(0, (t, i) => t + i.totalPrice); // 총 금액
+  int get itemCount => _cartItems.length; // 아이템 종류 수
   bool containsItem(String productId) =>
       _cartItems.any((cartItem) => cartItem.productId == productId);
-
-  // REFACTOR: 의미를 명확히 한 별칭 메서드 (UI 가독성 향상)
-  bool isInCart(String productId) => containsItem(productId);
-
-  // SharedPreferences 로딩 상태 반환
+  bool isInCart(String productId) => containsItem(productId); // 별칭 (가독성)
   bool get isLoading => _isLoading;
 
-  // 내부 저장 + notify 묶음 (중복 제거)
+  // ------------------------------------------------------------------------
+  // 내부 공용: 저장 + notify 묶음
+  // ------------------------------------------------------------------------
   Future<void> _saveAndNotify() async {
     await _saveCart();
     notifyListeners();
   }
 
-  // SharedPreferences 저장
+  // 직렬화 저장
   Future<void> _saveCart() async {
-    final cartJson = jsonEncode(
-      _cartItems.map((e) => e.toJson()).toList(), // 장바구니 아이템을 JSON으로 변환
-    );
+    final cartJson = jsonEncode(_cartItems.map((e) => e.toJson()).toList());
     await SharedPrefsUtil.saveString('cart_items', cartJson);
   }
 
-  // SharedPreferences 불러오기 + 로딩 상태 관리
+  // 역직렬화 로드 (예외 발생 시 빈 배열 대체)
   Future<void> _loadCart() async {
     _isLoading = true;
     notifyListeners();
-    final cartJson = await SharedPrefsUtil.loadString(
-      'cart_items',
-    ); // 장바구니 아이템 JSON 문자열 불러오기
-    final decoded = SharedPrefsUtil.decodeJson(cartJson); // 제이슨 디코딩
+    final cartJson = await SharedPrefsUtil.loadString('cart_items');
+    final decoded = SharedPrefsUtil.decodeJson(cartJson);
     if (decoded is List) {
       try {
         _cartItems = decoded.map((e) => CartItem.fromJson(e)).toList();
-      } catch (e) {
+      } catch (_) {
         _cartItems = [];
       }
     } else {
@@ -129,6 +134,6 @@ class CartProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // 외부에서 강제로 다시 불러올 수 있도록 public 메서드
+  // 외부 강제 리로드 API
   Future<void> reloadCart() async => _loadCart();
 }

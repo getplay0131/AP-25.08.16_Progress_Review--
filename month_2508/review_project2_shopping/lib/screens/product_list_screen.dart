@@ -1,6 +1,13 @@
-// 25-08-15
-// 자기화 표시한곳 까지 진행
-// TODO : 주석으로 기능과 로직 정리 후 그날 투두 진행하기.
+// ============================================================================
+// File: screens/product_list_screen.dart
+// 역할(Role): 상품 리스트/검색/필터/좋아요/카테고리 기능 제공 (메인 진입 화면)
+// 중요도(Importance): ★★★★★ (사용자 최초 상호작용 지점 / 탐색 → 상세/구매 전환 허브)
+// 흐름(Flow): initState 초기목록 -> 검색/카테고리/좋아요 필터 -> GridView 렌더 -> 상세 이동
+// 설계 메모:
+//   - 검색 최소 2글자 검증 (과도한 필터 연산 방지)
+//   - 좋아요/카테고리/검색 조합 필터 시 순서: 카테고리 → 검색 → 좋아요 필터
+//   - 성능 확장 시 Debounce, Pagination, Memoization 고려
+// ============================================================================
 import 'package:flutter/material.dart';
 import 'package:review_project2_shopping/models/cart_provider.dart';
 import 'package:review_project2_shopping/models/product.dart';
@@ -17,7 +24,7 @@ class ProductListScreen extends StatefulWidget {
 }
 
 class _ProductListScreenState extends State<ProductListScreen> {
-  // 이넘 클래스를 활용해 카테고리를 정의
+  // ------------------------------ 카테고리 한/영 매핑 ------------------------------
   final Map<category, String> categoryKor = {
     category.ELECTRONICS: '전자제품',
     category.CLOTHING: '의류',
@@ -27,16 +34,16 @@ class _ProductListScreenState extends State<ProductListScreen> {
     category.TOYS: '장난감',
   };
 
-  List<product> productList = [];
-  List<product> filteredList = [];
-  final GlobalKey<FormState> _formKey = GlobalKey<FormState>(); // 폼 키
-  final TextEditingController _searchController =
-      TextEditingController(); // 검색 컨트롤러
-  String _errorMessage = '';
-  category? selectedCategory; // 선택된 카테고리
-  bool showFavoritesOnly = false; // 좋아요 필터링 여부
+  // ------------------------------ 상태 필드 ------------------------------
+  List<product> productList = []; // 전체 상품 원본
+  List<product> filteredList = []; // 현재 필터된 결과
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  final TextEditingController _searchController = TextEditingController();
+  String _errorMessage = ''; // 검색 에러 메시지
+  category? selectedCategory; // 선택 카테고리
+  bool showFavoritesOnly = false; // 좋아요 필터 여부
 
-  // 임시 상품 > 상품 ID가 없거나 잘못된 경우를 대비
+  // 임시 상품 (null ID 대비 안전장치)
   product tempProduct = product(
     productId: '000',
     productName: '임시 상품',
@@ -46,7 +53,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
     categoryType: category.ELECTRONICS,
   );
 
-  // 상품 목록을 동적으로 초기화
+  // 초기 더미 상품 목록
   final List<product> initialProducts = [
     product(
       productId: '001',
@@ -74,45 +81,38 @@ class _ProductListScreenState extends State<ProductListScreen> {
     ),
   ];
 
+  // ------------------------------ 라이프사이클 ------------------------------
   @override
   void initState() {
     super.initState();
-    productList.addAll(initialProducts); // 초기 상품 목록 추가
+    productList.addAll(initialProducts);
     filteredList = List.from(productList);
   }
 
-  // 입력값 검증 메서드
-  bool validateSearch(String keyword) {
-    return keyword.trim().length >= 2;
-  }
+  // ------------------------------ 검증 로직 ------------------------------
+  bool validateSearch(String keyword) => keyword.trim().length >= 2;
 
-  // 입력값 검색 메서드
+  // ------------------------------ 검색 실행 ------------------------------
   void performSearch() {
-    String keyword = _searchController.text.trim(); // 검색어
-
-    // 선택된 카테고리가 null인 경우 전체 상품 목록을 기준으로 필터링
-    List<product> baseList = selectedCategory == null
+    final keyword = _searchController.text.trim();
+    final baseList = selectedCategory == null
         ? productList
         : productList.where((p) => p.categoryType == selectedCategory).toList();
 
     if (validateSearch(keyword)) {
-      // 이 화면에서만 상태관리
       setState(() {
         _errorMessage = '';
+        final kwLower = keyword.toLowerCase();
         filteredList = baseList.where((p) {
-          // REFACTOR: getter 활용으로 null 방어 중복 제거
           final name = p.getProductName.toLowerCase();
           final desc = p.getDescription.toLowerCase();
           final priceStr = p.getPrice.toString();
           final categoryEng = p.getCategoryType.name.toLowerCase();
           final categoryKorStr = categoryKor[p.categoryType] ?? '';
-          final keywordLower = keyword.toLowerCase();
-
-          // 검색어가 상품명, 설명, 가격, 카테고리(영어, 한국어)에 포함되는지 확인
-          return name.contains(keywordLower) ||
-              desc.contains(keywordLower) ||
-              priceStr.contains(keywordLower) ||
-              categoryEng.contains(keywordLower) ||
+          return name.contains(kwLower) ||
+              desc.contains(kwLower) ||
+              priceStr.contains(kwLower) ||
+              categoryEng.contains(kwLower) ||
               categoryKorStr.contains(keyword);
         }).toList();
         if (filteredList.isEmpty) {
@@ -129,56 +129,51 @@ class _ProductListScreenState extends State<ProductListScreen> {
     }
   }
 
-  Widget buildCategoryChips() {
-    return Wrap(
-      spacing: 8,
-      children: [
-        ...category.values.map((cat) {
-          return ChoiceChip(
-            label: Text(categoryKor[cat]!),
-            selected: selectedCategory == cat,
-            onSelected: (selected) {
-              setState(() {
-                selectedCategory = selected ? cat : null;
-                if (_searchController.text.trim().isNotEmpty &&
-                    validateSearch(_searchController.text.trim())) {
-                  performSearch();
-                } else {
-                  filteredList = selectedCategory == null
-                      ? List.from(productList)
-                      : productList
-                            .where((p) => p.categoryType == selectedCategory)
-                            .toList();
-                }
-              });
-            },
-          );
-        }),
-        Consumer<FavoriteProvider>(
-          builder: (context, favoriteProvider, child) {
-            return ChoiceChip(
-              label: const Text('❤️ 좋아요'),
-              selected: showFavoritesOnly,
-              onSelected: (selected) {
-                setState(() {
-                  showFavoritesOnly = selected; // 좋아요 필터링 상태 변경
-                  filterByFavorites(favoriteProvider);
-                });
-              },
-            );
+  // ------------------------------ 카테고리 Chip 빌더 ------------------------------
+  Widget buildCategoryChips() => Wrap(
+    spacing: 8,
+    children: [
+      ...category.values.map(
+        (cat) => ChoiceChip(
+          label: Text(categoryKor[cat]!),
+          selected: selectedCategory == cat,
+          onSelected: (selected) {
+            setState(() {
+              selectedCategory = selected ? cat : null;
+              if (_searchController.text.trim().isNotEmpty &&
+                  validateSearch(_searchController.text.trim())) {
+                performSearch();
+              } else {
+                filteredList = selectedCategory == null
+                    ? List.from(productList)
+                    : productList
+                          .where((p) => p.categoryType == selectedCategory)
+                          .toList();
+              }
+            });
           },
         ),
-      ],
-    );
-  }
+      ),
+      Consumer<FavoriteProvider>(
+        builder: (context, favoriteProvider, child) => ChoiceChip(
+          label: const Text('❤️ 좋아요'),
+          selected: showFavoritesOnly,
+          onSelected: (selected) {
+            setState(() {
+              showFavoritesOnly = selected;
+              filterByFavorites(favoriteProvider);
+            });
+          },
+        ),
+      ),
+    ],
+  );
 
-  // 여기부터 이해 및 주석으로 정리 필요 [ 작성일 : 25-08-15]
+  // ------------------------------ 좋아요 필터 적용 ------------------------------
   void filterByFavorites(FavoriteProvider favoriteProvider) {
     if (showFavoritesOnly) {
       filteredList = productList
-          .where(
-            (p) => favoriteProvider.isFavorite(p.getProductId),
-          ) // REFACTOR: getter 사용
+          .where((p) => favoriteProvider.isFavorite(p.getProductId))
           .toList();
     } else {
       filteredList = selectedCategory == null
@@ -187,57 +182,66 @@ class _ProductListScreenState extends State<ProductListScreen> {
                 .where((p) => p.categoryType == selectedCategory)
                 .toList();
     }
-    setState(() {});
   }
 
-  Widget buildSearchForm() {
-    return Form(
-      key: _formKey,
-      child: Row(
-        children: [
-          Expanded(
-            child: TextFormField(
-              controller: _searchController,
-              decoration: const InputDecoration(
-                labelText: '상품 검색 (이름, 설명, 가격, 카테고리)',
-                border: OutlineInputBorder(),
-              ),
-              onFieldSubmitted: (_) => performSearch(),
+  // ------------------------------ 검색 Form ------------------------------
+  Widget buildSearchForm() => Form(
+    key: _formKey,
+    child: Row(
+      children: [
+        Expanded(
+          child: TextFormField(
+            controller: _searchController,
+            decoration: const InputDecoration(
+              labelText: '상품 검색 (이름, 설명, 가격, 카테고리)',
+              border: OutlineInputBorder(),
             ),
+            onFieldSubmitted: (_) => performSearch(),
           ),
-          const SizedBox(width: 8),
-          SizedBox(
-            height: 48,
-            child: ElevatedButton(
-              onPressed: performSearch,
-              child: const Text('검색'),
-            ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          height: 48,
+          child: ElevatedButton(
+            onPressed: performSearch,
+            child: const Text('검색'),
           ),
-        ],
-      ),
-    );
-  }
+        ),
+      ],
+    ),
+  );
 
+  // ------------------------------ 상세 화면 이동 ------------------------------
+  void navigateToProductContentScreen(product selectedProduct) =>
+      Navigator.pushNamed(
+        context,
+        '/productContent',
+        arguments: {'product': selectedProduct},
+      );
+
+  // ------------------------------ Build ------------------------------
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text('상품 목록'),
         actions: [
+          // 주문 내역 이동
+          IconButton(
+            tooltip: '주문 내역',
+            icon: const Icon(Icons.receipt_long),
+            onPressed: () => Navigator.pushNamed(context, '/orders'),
+          ),
           Padding(
             padding: const EdgeInsets.all(8.0),
             child: Consumer<CartProvider>(
-              builder: (context, cart, child) {
-                return Badge(
-                  label: Text("${cart.itemCount}"),
-                  child: IconButton(
-                    icon: const Icon(Icons.shopping_cart),
-                    onPressed: () {
-                      Navigator.pushNamed(context, '/cart');
-                    },
-                  ),
-                );
-              },
+              builder: (context, cart, child) => Badge(
+                label: Text("${cart.itemCount}"),
+                child: IconButton(
+                  icon: const Icon(Icons.shopping_cart),
+                  onPressed: () => Navigator.pushNamed(context, '/cart'),
+                ),
+              ),
             ),
           ),
         ],
@@ -246,11 +250,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
         builder: (context, favoriteProvider, child) {
           final displayList = showFavoritesOnly
               ? filteredList
-                    .where(
-                      (p) => favoriteProvider.isFavorite(
-                        p.getProductId,
-                      ), // REFACTOR: getter 사용
-                    )
+                    .where((p) => favoriteProvider.isFavorite(p.getProductId))
                     .toList()
               : filteredList;
           return Column(
@@ -276,10 +276,10 @@ class _ProductListScreenState extends State<ProductListScreen> {
               ),
               Expanded(
                 child: displayList.isEmpty
-                    ? Center(
+                    ? const Center(
                         child: Text(
                           '검색 결과가 없습니다.',
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: Colors.grey,
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
@@ -300,7 +300,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                               ? tempProduct
                               : displayList[index];
                           final isFav = favoriteProvider.isFavorite(
-                            item.getProductId, // REFACTOR: getter 사용
+                            item.getProductId,
                           );
                           return Card(
                             margin: const EdgeInsets.all(4),
@@ -317,7 +317,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                           MainAxisAlignment.center,
                                       children: [
                                         Text(
-                                          item.getProductName, // getter
+                                          item.getProductName,
                                           style: const TextStyle(
                                             fontWeight: FontWeight.bold,
                                           ),
@@ -334,7 +334,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                           ),
                                           onPressed: () {
                                             favoriteProvider.toggleFavorite(
-                                              item.getProductId, // getter
+                                              item.getProductId,
                                             );
                                             if (showFavoritesOnly) {
                                               filterByFavorites(
@@ -347,7 +347,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                     ),
                                     const SizedBox(height: 8),
                                     Text(
-                                      item.getDescription, // getter
+                                      item.getDescription,
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                     ),
@@ -355,7 +355,6 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                     Expanded(
                                       child: Container(
                                         width: double.infinity,
-                                        height: double.infinity,
                                         color: Colors.grey[300],
                                         alignment: Alignment.center,
                                         child: const Text(
@@ -369,13 +368,13 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                       ),
                                     ),
                                     Text(
-                                      '₩${item.getPrice}', // getter
+                                      '₩${item.getPrice}',
                                       style: const TextStyle(
                                         color: Colors.green,
                                       ),
                                     ),
                                     Text(
-                                      '재고: ${item.getStock}', // getter
+                                      '재고: ${item.getStock}',
                                       style: const TextStyle(fontSize: 12),
                                     ),
                                     Text(
@@ -395,14 +394,6 @@ class _ProductListScreenState extends State<ProductListScreen> {
           );
         },
       ),
-    );
-  }
-
-  void navigateToProductContentScreen(product selectedProduct) {
-    Navigator.pushNamed(
-      context,
-      '/productContent',
-      arguments: {'product': selectedProduct},
     );
   }
 }
